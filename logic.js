@@ -17,10 +17,33 @@ export const midiToFreq = (midi) => 440 * 2 ** ((midi - 69) / 12);
 
 // Posição da vara: t=0 recolhida, t=1 puxada até ao fim.
 export const slideT = (x, x0, x1) => (x1 === x0 ? 0 : clamp((x - x0) / (x1 - x0)));
-// Volume pela altura: y0 é "baixinho" (mais abaixo), y1 é "forte".
+// Sopro (ou volume) pela altura: y0 é o mínimo (mais abaixo), y1 o máximo.
 export const volumeFrom = (y, y0, y1) => (y1 === y0 ? 0.5 : clamp((y - y0) / (y1 - y0)));
-// Amplitude: de -30 dB (pp) a 0 dB.
-export const amplitude = (vol) => 10 ** ((-30 + 30 * clamp(vol)) / 20);
+// Volume pelo sopro: de -26 dB a 0 dB, a subir mais depressa no início.
+export const breathDb = (b) => -26 * (1 - clamp(b)) ** 1.6;
+export const dbToGain = (db) => 10 ** (db / 20);
+// Com a mão esquerda, há sopro a partir de 0,06 e acaba abaixo de 0,03.
+export const breathGate = (was, b) => (was ? b >= 0.03 : b > 0.06);
+
+// ---------- Banco de sons ----------
+
+export const DYNAMIC_SLOTS = [0.2, 0.6, 1]; // suave, médio, forte
+
+// Interpolação linear entre os dois pontos vizinhos; fora das pontas fica o extremo.
+export function neighbourWeights(value, points) {
+  const w = points.map(() => 0);
+  if (value <= points[0]) w[0] = 1;
+  else if (value >= points[points.length - 1]) w[points.length - 1] = 1;
+  else {
+    const i = points.findIndex((p) => p > value) - 1;
+    const f = (value - points[i]) / (points[i + 1] - points[i]);
+    w[i] = 1 - f;
+    w[i + 1] = f;
+  }
+  return w;
+}
+
+export const dynamicWeights = (breath) => neighbourWeights(breath, DYNAMIC_SLOTS);
 
 export const MAGNET = 0.82;
 
@@ -71,17 +94,65 @@ export function pinchState(wasPinched, ratio, { on, off }) {
 
 const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
 
+const PALM = [0, 5, 9, 13, 17];
+
 // Dos pontos do MediaPipe para coordenadas já espelhadas (espaço do ecrã).
-export function handFeatures(landmarks, world) {
+export function handFeatures(landmarks, world, label = '') {
   const thumb = { x: 1 - landmarks[4].x, y: landmarks[4].y };
   const index = { x: 1 - landmarks[8].x, y: landmarks[8].y };
+  const mean = (k) => PALM.reduce((sum, i) => sum + landmarks[i][k], 0) / PALM.length;
   return {
     ratio: dist3(world[4], world[8]) / Math.max(dist3(world[0], world[9]), 1e-6),
     x: (thumb.x + index.x) / 2,
     y: (thumb.y + index.y) / 2,
+    palm: { x: 1 - mean('x'), y: mean('y') },
     thumb,
     index,
+    label,
   };
+}
+
+// ---------- Que mão é qual ----------
+
+const RECENT = 0.5;        // s: posição anterior ainda conta
+const UNKNOWN_DIST = 0.3;  // custo de um papel sem posição recente
+const LABEL_COST = 0.35;
+
+// Atribui as mãos vistas aos papéis "slide" (vara) e "breath" (sopro) pelo menor
+// custo total. tracks = {slide: {x, y, time}, breath: {...}} com a palma.
+// O rótulo do MediaPipe só se compara com o que ele próprio deu na calibração.
+export function assignHands(hands, tracks, slideLabel, now) {
+  const cost = (hand, role) => {
+    const last = tracks[role];
+    const distance = last && now - last.time < RECENT
+      ? Math.hypot(hand.palm.x - last.x, hand.palm.y - last.y) : UNKNOWN_DIST;
+    const mismatch = slideLabel && hand.label && (hand.label === slideLabel) !== (role === 'slide');
+    return distance + (mismatch ? LABEL_COST : 0);
+  };
+  // A mais à direita primeiro: em caso de empate é a mão da vara.
+  const [a, b] = [...hands].sort((p, q) => q.palm.x - p.palm.x);
+  if (!a) return { slide: null, breath: null };
+  if (!b) {
+    const difference = cost(a, 'slide') - cost(a, 'breath');
+    const isSlide = Math.abs(difference) < 1e-9 ? a.palm.x > 0.5 : difference < 0;
+    return isSlide ? { slide: a, breath: null } : { slide: null, breath: a };
+  }
+  const straight = cost(a, 'slide') + cost(b, 'breath');
+  const swapped = cost(a, 'breath') + cost(b, 'slide');
+  return swapped < straight - 1e-9 ? { slide: b, breath: a } : { slide: a, breath: b };
+}
+
+// Na calibração, os passos da vara definem a mão: a única, ou a mais à direita.
+export function calibrationHands(hands, stepHand, tracks, slideLabel, now) {
+  if (stepHand === 'breath') return assignHands(hands, tracks, slideLabel, now);
+  const right = hands.reduce((best, h) => (!best || h.palm.x > best.palm.x ? h : best), null);
+  return { slide: right, breath: null };
+}
+
+export function majority(values) {
+  const count = new Map();
+  for (const v of values) if (v) count.set(v, (count.get(v) || 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 // Vídeo com "object-fit: cover" dentro de um retângulo: onde fica a imagem completa.
@@ -94,15 +165,16 @@ export function coverRect(videoW, videoH, box) {
 
 // ---------- Calibração ----------
 
-export const DEFAULT_CALIBRATION = { open: 0.95, closed: 0.2, x0: 0.45, x1: 0.8, y0: 0.75, y1: 0.3 };
+export const DEFAULT_CALIBRATION = { open: 0.95, closed: 0.2, x0: 0.5, x1: 0.85, y0: 0.8, y1: 0.35, slideLabel: null };
 
+// hand: que mão se mede em cada passo ("slide" é a direita, "breath" a esquerda).
 export const STEPS = [
-  { id: 'open', key: 'open', text: 'Abre os dedos' },
-  { id: 'closed', key: 'closed', text: 'Junta o polegar e o indicador' },
-  { id: 'x0', key: 'x0', text: 'Vara recolhida: leva a mão até perto da boca' },
-  { id: 'x1', key: 'x1', text: 'Puxa a vara até ao fim' },
-  { id: 'y0', key: 'y0', text: 'Mão em baixo: som baixinho' },
-  { id: 'y1', key: 'y1', text: 'Mão em cima: som forte' },
+  { id: 'open', key: 'open', hand: 'slide', text: 'Mão direita: abre os dedos' },
+  { id: 'closed', key: 'closed', hand: 'slide', text: 'Junta o polegar e o indicador' },
+  { id: 'x0', key: 'x0', hand: 'slide', text: 'Vara recolhida: leva a mão direita até perto da boca' },
+  { id: 'x1', key: 'x1', hand: 'slide', text: 'Puxa a vara até ao fim' },
+  { id: 'y0', key: 'y0', hand: 'breath', text: 'Mão esquerda em baixo: sem sopro' },
+  { id: 'y1', key: 'y1', hand: 'breath', text: 'Mão esquerda em cima: sopro máximo' },
 ];
 
 export const READY_TIME = 1.0;
@@ -124,30 +196,31 @@ function stdDev(values) {
 export function createCalibration({ minReachX = 0.2, minReachY = 0.15 } = {}) {
   return {
     step: 0, values: {}, samples: [], stepStart: null, holdStart: null,
-    progress: 0, fails: 0, error: '', done: false, minReachX, minReachY,
+    progress: 0, fails: 0, error: '', done: false, minReachX, minReachY, labels: [],
   };
 }
 
-function isSteady(samples) {
+function isSteady(samples, hand) {
   const sd = (k) => stdDev(samples.map((s) => s[k]));
-  return sd('ratio') < 0.09 && sd('x') < 0.022 && sd('y') < 0.028;
+  // Na mão do sopro os dedos são livres.
+  return (hand === 'breath' || sd('ratio') < 0.09) && sd('x') < 0.022 && sd('y') < 0.028;
 }
 
 function rejection(state, id, value) {
   const v = state.values;
   if (id === 'closed' && v.open - value < 0.25) {
-    return 'Os dedos ficaram pouco juntos. Toca com o polegar no indicador.';
+    return 'Mão direita: toca com o polegar no indicador.';
   }
   if (id === 'x1' && Math.abs(value - v.x0) < state.minReachX) {
-    return 'Preciso de mais alcance. Puxa a mão mais para o lado.';
+    return 'Preciso de mais alcance. Puxa a mão direita mais para o lado.';
   }
   if (id === 'y1' && v.y0 - value < state.minReachY) {
-    return 'Sobe mais a mão.';
+    return 'Sobe mais a mão esquerda.';
   }
   return '';
 }
 
-// Uma amostra: {time (s), visible, ratio, x, y}. Devolve 'success', 'reject' ou null.
+// Uma amostra da mão do passo: {time (s), visible, ratio, x, y, label}. Devolve 'success', 'reject' ou null.
 export function calibrationStep(state, sample) {
   if (state.done) return null;
   if (state.stepStart === null) state.stepStart = sample.time;
@@ -159,7 +232,7 @@ export function calibrationStep(state, sample) {
   }
   if (state.holdStart === null) state.holdStart = sample.time;
   state.samples.push(sample);
-  if (state.samples.length > 2 && !isSteady(state.samples)) {
+  if (state.samples.length > 2 && !isSteady(state.samples, STEPS[state.step].hand)) {
     state.samples = [sample];
     state.holdStart = sample.time;
   }
@@ -167,7 +240,8 @@ export function calibrationStep(state, sample) {
   state.progress = clamp(Math.min(held / HOLD_TIME, state.samples.length / MIN_SAMPLES));
   if (state.progress < 1) return null;
 
-  const { id, key } = STEPS[state.step];
+  const { id, key, hand } = STEPS[state.step];
+  const labels = state.samples.map((s) => s.label);
   const field = id === 'open' || id === 'closed' ? 'ratio' : id[0];
   const value = median(state.samples.map((s) => s[field]));
   const error = rejection(state, id, value);
@@ -183,6 +257,10 @@ export function calibrationStep(state, sample) {
     return 'reject';
   }
   state.values[key] = value;
+  if (hand === 'slide') {
+    state.labels.push(...labels);
+    state.values.slideLabel = majority(state.labels);
+  }
   state.error = '';
   state.fails = 0;
   state.step += 1;

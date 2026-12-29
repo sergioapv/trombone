@@ -1,14 +1,17 @@
 // Câmara, deteção da mão, interface e desenho.
 import {
   clamp, RANGES, DEFAULT_RANGE, noteName, slideT, volumeFrom, pitchAt, magnetStrength,
-  OneEuro, pinchThresholds, pinchState, handFeatures, coverRect,
+  OneEuro, pinchThresholds, pinchState, breathGate, handFeatures, assignHands, calibrationHands, coverRect,
   DEFAULT_CALIBRATION, STEPS, createCalibration, calibrationStep, validCalibration,
 } from './logic.js';
 import { createTrombone } from './audio.js';
 
 const RED = '#d9341c', BRASS = '#f6c23c', CREAM = '#fff3dc', INK = '#2a0f0a';
 const MODEL_BYTES = 7819105;
-const LOST_HOLD = 0.15; // segundos
+// Segundos que se aguenta uma mão perdida.
+const LOST_HOLD = 0.15;    // vara
+const BREATH_HOLD = 0.25;  // sopro
+const SIDE = { slide: 'direita', breath: 'esquerda' };
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage'), canvas = $('canvas'), video = $('video'), frame = $('frame');
@@ -30,9 +33,15 @@ const state = {
   camera: false,
   cal: null,          // calibração em uso (coordenadas do vídeo, espelhadas)
   calib: null,        // máquina de estados durante a calibração
-  hand: null,         // última mão vista
-  handSeenAt: -10,
+  slide: null,        // mão direita (vara), última vez vista
+  slideSeenAt: -10,
+  breathHand: null,   // mão esquerda (sopro)
+  breathSeenAt: -10,
+  tracks: {},         // últimas posições das palmas, para saber que mão é qual
   pinched: false,
+  breath: 0,
+  breathOn: false,
+  breathAt: 0,
   pointer: null,      // {id, x, y} em píxeis do palco
   keys: { space: false, semi: 0, vol: 0.6 },
   t: 0, vol: 0.6, midi: RANGES[settings.range].high,
@@ -53,6 +62,8 @@ const filters = {
   x: new OneEuro({ minCutoff: 1.5, beta: 8 }),
   y: new OneEuro({ minCutoff: 1.5, beta: 8 }),
   ratio: new OneEuro({ minCutoff: 5, beta: 2 }),
+  breathX: new OneEuro({ minCutoff: 1.5, beta: 6 }),
+  breathY: new OneEuro({ minCutoff: 1.5, beta: 6 }),
 };
 
 const nowS = () => performance.now() / 1000;
@@ -84,6 +95,20 @@ function slideEnds() {
 
 // ---------- Fontes de controlo ----------
 
+const slideVisible = (now) => !!state.slide && now - state.slideSeenAt <= LOST_HOLD;
+const breathVisible = (now) => !!state.breathHand && now - state.breathSeenAt <= BREATH_HOLD;
+const handsPlaying = () => state.mode === 'play' && state.camera && !!state.cal;
+
+// Sopro pela altura da mão esquerda; sem mão, aguenta um pouco e depois esvai-se.
+function updateBreath(now) {
+  const dt = clamp(now - state.breathAt, 0, 0.1);
+  state.breathAt = now;
+  if (!handsPlaying()) state.breath = 0;
+  else if (breathVisible(now)) state.breath = volumeFrom(state.breathHand.y, state.cal.y0, state.cal.y1);
+  else state.breath = Math.max(0, state.breath - dt / 0.25);
+  state.breathOn = handsPlaying() && breathGate(state.breathOn, state.breath);
+}
+
 function control(now) {
   const semis = RANGES[settings.range].semis;
   const { a, b } = slideEnds();
@@ -95,18 +120,18 @@ function control(now) {
     };
   }
   if (state.keys.space) return { on: true, t: state.keys.semi / semis, vol: state.keys.vol };
-  const hand = state.hand;
-  if (state.mode === 'play' && state.camera && state.cal && hand && now - state.handSeenAt <= LOST_HOLD) {
+  if (handsPlaying()) {
     return {
-      on: state.pinched,
-      t: slideT(hand.x, state.cal.x0, state.cal.x1),
-      vol: volumeFrom(hand.y, state.cal.y0, state.cal.y1),
+      on: state.pinched && state.breathOn,
+      t: slideVisible(now) ? slideT(state.slide.x, state.cal.x0, state.cal.x1) : state.t,
+      vol: state.breath,
     };
   }
   return { on: false, t: state.t, vol: state.vol };
 }
 
 function updateSound(now) {
+  updateBreath(now);
   const c = control(now);
   const dt = clamp(now - state.lastTime, 0.001, 0.1);
   state.lastTime = now;
@@ -157,7 +182,7 @@ async function createLandmarker(which) {
   const made = await HandLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: modelBytes.slice(), delegate: which },
     runningMode: 'VIDEO',
-    numHands: 1,
+    numHands: 2,
   });
   delegate = which;
   return made;
@@ -194,26 +219,50 @@ async function detect() {
   }
 }
 
+function seeHand(role, hand, now) {
+  const slide = role === 'slide';
+  const seenAt = slide ? state.slideSeenAt : state.breathSeenAt;
+  state.tracks[role] = { x: hand.palm.x, y: hand.palm.y, time: now };
+  // Depois de uma falha, os filtros recomeçam para não arrastar a posição antiga.
+  const lost = now - seenAt > (slide ? LOST_HOLD : BREATH_HOLD);
+  if (slide) {
+    if (lost) [filters.x, filters.y, filters.ratio].forEach((f) => f.reset());
+    state.slide = {
+      ...hand,
+      x: filters.x.filter(hand.x, now),
+      y: filters.y.filter(hand.y, now),
+      ratio: filters.ratio.filter(hand.ratio, now),
+    };
+    state.slideSeenAt = now;
+  } else {
+    if (lost) [filters.breathX, filters.breathY].forEach((f) => f.reset());
+    // Na mão do sopro conta o centro da palma.
+    state.breathHand = {
+      ...hand,
+      x: filters.breathX.filter(hand.palm.x, now),
+      y: filters.breathY.filter(hand.palm.y, now),
+    };
+    state.breathSeenAt = now;
+  }
+}
+
 function onHands(result, now) {
-  const landmarks = result?.landmarks?.[0];
-  let hand = null;
-  if (landmarks) {
-    hand = handFeatures(landmarks, result.worldLandmarks[0]);
-    // Depois de uma falha, os filtros recomeçam para não arrastar a posição antiga.
-    if (now - state.handSeenAt > LOST_HOLD) Object.values(filters).forEach((f) => f.reset());
-    hand.x = filters.x.filter(hand.x, now);
-    hand.y = filters.y.filter(hand.y, now);
-    hand.ratio = filters.ratio.filter(hand.ratio, now);
-    state.hand = hand;
-    state.handSeenAt = now;
-    state.detections += 1;
-    if (state.cal) {
-      state.pinched = pinchState(state.pinched, hand.ratio, pinchThresholds(state.cal.open, state.cal.closed));
-    }
-  } else if (now - state.handSeenAt > LOST_HOLD) {
+  const labels = result?.handedness || result?.handednesses;
+  const found = (result?.landmarks || []).map((landmarks, i) =>
+    handFeatures(landmarks, result.worldLandmarks[i], labels?.[i]?.[0]?.categoryName));
+  const calib = state.mode === 'calibrating' ? state.calib : null;
+  const roles = calib
+    ? calibrationHands(found, STEPS[calib.step].hand, state.tracks, calib.values.slideLabel, now)
+    : assignHands(found, state.tracks, state.cal?.slideLabel, now);
+  if (roles.slide) seeHand('slide', roles.slide, now);
+  if (roles.breath) seeHand('breath', roles.breath, now);
+  if (found.length) state.detections += 1;
+  if (roles.slide && state.cal) {
+    state.pinched = pinchState(state.pinched, state.slide.ratio, pinchThresholds(state.cal.open, state.cal.closed));
+  } else if (now - state.slideSeenAt > LOST_HOLD) {
     state.pinched = false;
   }
-  if (state.mode === 'calibrating') advanceCalibration(hand, now);
+  if (calib) advanceCalibration(roles, now);
 }
 
 function trackingLoop(mine) {
@@ -277,8 +326,13 @@ async function startCamera() {
     $('live').hidden = false;
     refreshButtons();
     await video.play();
-    showPanel('A preparar o detetor de mãos…', [], 0);
-    await loadModel((p) => { if (mine === session) setProgress(p * 0.9); });
+    showPanel('A preparar o detetor de mãos e o trombone…', [], 0);
+    const done = { model: 0, bank: 0 };
+    const progress = (part) => (p) => {
+      done[part] = p;
+      if (mine === session) setProgress(0.62 * done.model + 0.28 * done.bank);
+    };
+    await Promise.all([loadModel(progress('model')), audio?.loadBank(progress('bank'))]);
     if (mine !== session) return;
     await ensureLandmarker();
     if (mine !== session) return;
@@ -291,7 +345,7 @@ async function startCamera() {
     return;
   }
   trackingLoop(mine);
-  const saved = store.get('calibration');
+  const saved = store.get('calibration2');
   if (validCalibration(saved)) {
     state.mode = 'choose';
     showPanel('Já calibraste antes.', [
@@ -312,7 +366,10 @@ function stopCamera() {
   $('live').hidden = true;
   $('calib').hidden = true;
   $('panel').hidden = true;
-  Object.assign(state, { camera: false, hand: null, pinched: false, calib: null, cal: null, handSeenAt: -10 });
+  Object.assign(state, {
+    camera: false, calib: null, cal: null, tracks: {}, pinched: false, breath: 0, breathOn: false,
+    slide: null, slideSeenAt: -10, breathHand: null, breathSeenAt: -10,
+  });
   if (state.mode !== 'idle') state.mode = 'play';
   audio?.stop();
   refreshButtons();
@@ -342,15 +399,18 @@ function renderCalibrationText() {
   const step = STEPS[c.step];
   $('calibStep').textContent = `Passo ${c.step + 1} de ${STEPS.length}`;
   $('calibText').textContent = step.text;
+  $('calib').classList.toggle('low', step.id === 'y1');
   const msg = $('calibMsg');
   msg.classList.toggle('error', !!c.error);
   msg.textContent = c.error || (c.step === 2 ? 'Daqui em diante, mantém os dedos juntos.' : '');
 }
 
-function advanceCalibration(hand, now) {
+function advanceCalibration(roles, now) {
   const c = state.calib;
+  const role = STEPS[c.step].hand;
+  const hand = roles[role] && (role === 'slide' ? state.slide : state.breathHand);
   const sample = hand
-    ? { time: now, visible: true, ratio: hand.ratio, x: hand.x, y: hand.y }
+    ? { time: now, visible: true, ratio: hand.ratio, x: hand.x, y: hand.y, label: hand.label }
     : { time: now, visible: false };
   const event = calibrationStep(c, sample);
   if (!event) return;
@@ -361,7 +421,7 @@ function advanceCalibration(hand, now) {
 
 function finishCalibration(values, save) {
   state.cal = { ...values };
-  if (save) store.set('calibration', state.cal);
+  if (save) store.set('calibration2', state.cal);
   state.calib = null;
   state.pinched = false;
   state.mode = 'play';
@@ -377,16 +437,28 @@ function skipCalibration() {
   const r = videoRect();
   const vx = (f) => (state.W * f - r.x) / r.w;
   const vy = (f) => (state.H * f - r.y) / r.h;
-  finishCalibration({ ...DEFAULT_CALIBRATION, x0: vx(0.4), x1: vx(0.84), y0: vy(0.78), y1: vy(0.3) }, false);
+  finishCalibration({ ...DEFAULT_CALIBRATION, x0: vx(0.5), x1: vx(0.86), y0: vy(0.8), y1: vy(0.35) }, false);
 }
 
 // ---------- Interface ----------
 
-let hintTimer = 0;
+let flash = { text: '', until: 0 };
 function flashHint(text) {
+  flash = { text, until: nowS() + 2.6 };
   $('hint').textContent = text;
-  clearTimeout(hintTimer);
-  hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 2600);
+}
+
+// O que falta para soar, quando se toca com as mãos.
+function updateHint(now) {
+  let text = now < flash.until ? flash.text : '';
+  if (!text && handsPlaying() && !state.pointer && !state.keys.space) {
+    const slide = slideVisible(now), breath = breathVisible(now);
+    if (!slide && !breath) text = 'Mostra as duas mãos';
+    else if (!slide) text = 'Mostra a mão direita';
+    else if (!breath) text = 'Mostra a mão esquerda';
+    else if (state.pinched && !state.breathOn) text = 'Sobe a mão esquerda para soprar';
+  }
+  if ($('hint').textContent !== text) $('hint').textContent = text;
 }
 
 function setProgress(p) {
@@ -430,6 +502,7 @@ function startTouch() {
   wakeAudio();
   showPlay();
   state.mode = 'play';
+  audio?.loadBank(); // até chegar, tocam os osciladores
   $('panel').hidden = true;
   refreshButtons();
   flashHint('Carrega e arrasta para tocar');
@@ -517,6 +590,8 @@ function releaseAll() {
   state.pointer = null;
   state.keys.space = false;
   state.pinched = false;
+  state.breathOn = false;
+  state.breath = 0;
   audio?.stop();
 }
 window.addEventListener('blur', releaseAll);
@@ -718,17 +793,20 @@ function drawMarks(a, b, y, u) {
   g.fillText(noteName(high - active), x, y + 9 * u + 21);
 }
 
-function drawMeter(sounding) {
-  const x = state.W - 34, top = state.H * 0.14, height = state.H * 0.3, w = 14;
+// Medidor "Sopro", do lado esquerdo.
+function drawMeter(sounding, bottom) {
+  const x = 22, w = 14;
+  const top = Math.max(74, state.H * 0.15);
+  const height = Math.max(40, Math.min(state.H * 0.3, bottom - top));
+  const manual = state.pointer || state.keys.space || !handsPlaying();
+  const level = manual ? 0.04 + 0.96 * state.vol : state.breath;
   g.fillStyle = INK;
   g.fillRect(x - 3, top - 3, w + 6, height + 6);
   g.fillStyle = CREAM;
   g.fillRect(x, top, w, height);
-  const level = 0.06 + 0.94 * state.vol;
   g.fillStyle = sounding ? BRASS : '#c9b793';
   g.fillRect(x, top + height * (1 - level), w, height * level);
-  label('f', x + w / 2, top - 14, 18);
-  label('p', x + w / 2, top + height + 14, 18);
+  label('Sopro', x + w / 2 + 6, top - 15, 15);
 }
 
 function dot(x, y, r, fill) {
@@ -741,9 +819,35 @@ function dot(x, y, r, fill) {
   g.stroke();
 }
 
+// Palma esquerda: um círculo que cresce com o sopro e nuvenzinhas a caminho do bocal.
+function drawPuff(now, mouth) {
+  if (!state.camera || !breathVisible(now) || state.mode === 'calibrating') return;
+  const p = toStage(state.breathHand, videoRect());
+  const b = state.breath;
+  const r = 14 + 26 * b;
+  g.globalAlpha = state.breathOn ? 0.92 : 0.6;
+  dot(p.x, p.y, r, state.breathOn ? BRASS : CREAM);
+  g.globalAlpha = 1;
+  dot(p.x, p.y, r * 0.45, CREAM);
+  if (!state.breathOn) return;
+  const dx = mouth.x - p.x, dy = mouth.y - p.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const reach = Math.min(length * 0.7, 40 + 90 * b);
+  for (let i = 0; i < 3; i++) {
+    const phase = reducedMotion.matches ? (i + 1) / 4 : (now * (0.8 + b) + i / 3) % 1;
+    const d = r + 6 + phase * reach;
+    const side = (i - 1) * 9;
+    const x = p.x + (dx * d - dy * side) / length;
+    const y = p.y + (dy * d + dx * side) / length;
+    g.globalAlpha = 1 - phase;
+    dot(x, y, 4 + 7 * b * (0.5 + phase), CREAM);
+  }
+  g.globalAlpha = 1;
+}
+
 function drawFingers(now) {
-  const hand = state.hand;
-  if (!state.camera || !hand || now - state.handSeenAt > LOST_HOLD) return;
+  const hand = state.slide;
+  if (!state.camera || !slideVisible(now) || (state.mode === 'calibrating' && STEPS[state.calib.step].hand !== 'slide')) return;
   const r = videoRect();
   if (state.pinched) {
     const p = toStage(hand, r);
@@ -779,7 +883,6 @@ function ghostHand(x, y, s, closed) {
   rest.moveTo(x + 24 * s, y + 34 * s);
   rest.lineTo(x + 38 * s, y + 66 * s);
   // Primeiro todos os contornos, depois o enchimento, para ficar uma só silhueta.
-  g.globalAlpha = 0.82; // deixa ver a mão verdadeira por trás
   g.lineCap = 'round';
   g.lineJoin = 'round';
   g.strokeStyle = INK;
@@ -792,7 +895,33 @@ function ghostHand(x, y, s, closed) {
   g.stroke(fingers);
   g.lineWidth = 22 * s;
   g.stroke(rest);
-  g.globalAlpha = 1;
+}
+
+// Mão esquerda aberta, de frente para a câmara (polegar para o meio).
+function ghostPalm(x, y, s) {
+  const fingers = new Path2D();
+  [[-24, -38, -32], [-9, -50, -11], [8, -52, 10], [23, -42, 30]].forEach(([from, up, to]) => {
+    fingers.moveTo(x + from * 0.8 * s, y);
+    fingers.lineTo(x + to * s, y + up * s);
+  });
+  fingers.moveTo(x + 10 * s, y + 22 * s);
+  fingers.lineTo(x + 48 * s, y - 4 * s);
+  const palm = new Path2D();
+  palm.ellipse(x, y + 14 * s, 14 * s, 17 * s, 0, 0, Math.PI * 2);
+  palm.moveTo(x, y + 22 * s);
+  palm.lineTo(x, y + 58 * s);
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = INK;
+  g.lineWidth = 13 * s + 7;
+  g.stroke(fingers);
+  g.lineWidth = 24 * s + 7;
+  g.stroke(palm);
+  g.strokeStyle = CREAM;
+  g.lineWidth = 13 * s;
+  g.stroke(fingers);
+  g.lineWidth = 24 * s;
+  g.stroke(palm);
 }
 
 function arrow(x1, y1, x2, y2) {
@@ -809,14 +938,16 @@ function drawCalibration(now) {
   const { W, H } = state;
   const s = clamp(Math.min(W, H) / 420, 0.65, 1.5);
   const card = $('calib');
-  const free = card.offsetTop + card.offsetHeight;
+  // Com a mão no alto, o cartão passa para baixo (ver renderCalibrationText).
+  const lowCard = card.classList.contains('low');
+  const free = lowCard ? 40 : card.offsetTop + card.offsetHeight;
   const cy = Math.max(H * 0.66, free + 80 * s);
   const r = videoRect();
-  const id = STEPS[c.step].id;
+  const { id, hand: role } = STEPS[c.step];
   const bob = reducedMotion.matches ? 0 : Math.sin(now * 3) * 0.5 + 0.5;
 
   if (id === 'open' || id === 'closed') {
-    ghostHand(W / 2, cy, s * 1.2, id === 'closed');
+    ghostHand(W * 0.62, cy, s * 1.2, id === 'closed');
   } else if (id === 'x0') {
     g.setLineDash([10, 10]);
     g.strokeStyle = CREAM;
@@ -834,21 +965,22 @@ function drawCalibration(now) {
     if (x0 - 110 > 0) arrow(x0 - 45 * s, cy, Math.max(24, x0 - 45 * s - reach), cy);
   } else {
     const up = id === 'y1';
-    const x = W * 0.82;
-    const top = Math.max(free + 30, H * 0.45), bottom = H - 36;
+    const x = Math.max(40, W * 0.12);
+    const top = up ? H * 0.16 : Math.max(free + 30, H * 0.45);
+    const bottom = lowCard ? card.offsetTop - 16 : H - 36;
     const shift = bob * 14;
     if (up) arrow(x, bottom - shift, x, top + 14 - shift);
     else arrow(x, top + shift, x, bottom - 14 + shift);
-    ghostHand(W * 0.5, up ? top + 50 * s : bottom - 66 * s, s * 0.8, true);
+    ghostPalm(W * 0.32, up ? Math.min(top + 90 * s, bottom - 58 * s) : bottom - 62 * s, s);
   }
 
   // Anel de progresso, à volta da mão (ou do desenho, se não houver mão).
-  const visible = state.hand && now - state.handSeenAt <= LOST_HOLD;
-  const at = visible ? toStage(state.hand, r) : { x: W / 2, y: cy };
+  const visible = role === 'slide' ? slideVisible(now) : breathVisible(now);
   if (!visible) {
-    label('Mostra-me a mão', W / 2, Math.min(H - 16, cy + 100 * s), 20);
+    label(`Mostra-me a mão ${SIDE[role]}`, W / 2, lowCard ? card.offsetTop - 24 : Math.min(H - 16, cy + 100 * s), 20);
     return;
   }
+  const at = toStage(role === 'slide' ? state.slide : state.breathHand, r);
   g.lineCap = 'round';
   g.beginPath();
   g.arc(at.x, at.y, 44 * s, 0, Math.PI * 2);
@@ -872,7 +1004,7 @@ function draw(time) {
   if ($('play').hidden) return;
   const now = nowS();
   // Sem fotogramas novos (câmara parada), o som não pode ficar preso.
-  if (state.pinched && now - state.handSeenAt > LOST_HOLD) state.pinched = false;
+  if (state.pinched && now - state.slideSeenAt > LOST_HOLD) state.pinched = false;
   updateSound(now);
 
   const { W, H } = state;
@@ -894,9 +1026,11 @@ function draw(time) {
     const hx = a + (b - a) * state.t;
     drawMarks(a, b, y + 40 * u + 18 * u, u);
     drawTrombone(g, { closedX: a, hx, y, dir, u, body, pulse, vol: sounding ? Math.max(0.05, state.vol) : 0, time: time / 1000 });
-    drawMeter(sounding);
+    drawMeter(sounding, y - 88 * u - 14);
+    drawPuff(now, { x: a - dir * (body + 14 * u), y });
   }
   drawFingers(now);
+  updateHint(now);
 
   const note = state.mode === 'play' || (calibrating && sounding) ? noteName(state.midi) : '';
   if (note !== shownNote) { shownNote = note; $('note').textContent = note; }

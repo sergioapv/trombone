@@ -1,0 +1,263 @@
+{
+ "samplesPerPeriod": 256,
+ "channel": 1,
+ "bytes": 3765760,
+ "credit": "VSCO 2 Community Edition, Versilian Studios, CC0",
+ "layers": [
+  {
+   "midi": 46,
+   "f0": 116.531,
+   "dyn": "soft",
+   "offset": 0,
+   "length": 59648,
+   "periods": 233,
+   "harmonics": 120,
+   "loudnessDb": -35.61,
+   "source": "Trombone_Sustain_A#1_v2_1.wav",
+   "steady": [
+    0.742,
+    10.04
+   ]
+  },
+  {
+   "midi": 46,
+   "f0": 116.548,
+   "dyn": "mid",
+   "offset": 59648,
+   "length": 59648,
+   "periods": 233,
+   "harmonics": 120,
+   "loudnessDb": -23.96,
+   "source": "Trombone_Sustain_A#1_v4_3.wav",
+   "steady": [
+    0.402,
+    3.091
+   ]
+  },
+  {
+   "midi": 46,
+   "f0": 116.554,
+   "dyn": "loud",
+   "offset": 119296,
+   "length": 59648,
+   "periods": 233,
+   "harmonics": 120,
+   "loudnessDb": -20.57,
+   "source": "Trombone_Sustain_A#1_v5_1.wav",
+   "steady": [
+    0.352,
+    3.792
+   ]
+  },
+  {
+   "midi": 50,
+   "f0": 146.811,
+   "dyn": "soft",
+   "offset": 178944,
+   "length": 75264,
+   "periods": 294,
+   "harmonics": 103,
+   "loudnessDb": -35.81,
+   "source": "Trombone_Sustain_D2_v2_1.wav",
+   "steady": [
+    0.548,
+    7.908
+   ]
+  },
+  {
+   "midi": 50,
+   "f0": 146.813,
+   "dyn": "mid",
+   "offset": 254208,
+   "length": 75264,
+   "periods": 294,
+   "harmonics": 103,
+   "loudnessDb": -23.47,
+   "source": "Trombone_Sustain_D2_v4_1.wav",
+   "steady": [
+    0.423,
+    3.472
+   ]
+  },
+  {
+   "midi": 50,
+   "f0": 146.84,
+   "dyn": "loud",
+   "offset": 329472,
+   "length": 75264,
+   "periods": 294,
+   "harmonics": 103,
+   "loudnessDb": -23.54,
+   "source": "Trombone_Sustain_D2_v5_1.wav",
+   "steady": [
+    0.424,
+    3.37
+   ]
+  },
+  {
+   "midi": 53,
+   "f0": 174.652,
+   "dyn": "soft",
+   "offset": 404736,
+   "length": 89344,
+   "periods": 349,
+   "harmonics": 77,
+   "loudnessDb": -33.85,
+   "source": "Trombone_Sustain_F2_v2_1.wav",
+   "steady": [
+    0.426,
+    10.323
+   ]
+  },
+  {
+   "midi": 53,
+   "f0": 174.627,
+   "dyn": "mid",
+   "offset": 494080,
+   "length": 89344,
+   "periods": 349,
+   "harmonics": 77,
+   "loudnessDb": -20.75,
+   "source": "Trombone_Sustain_F2_v4_1.wav",
+   "steady": [
+    0.479,
+    3.62
+   ]
+  },
+  {
+   "midi": 53,
+   "f0": 174.605,
+   "dyn": "loud",
+   "offset": 583424,
+   "length": 89344,
+   "periods": 349,
+   "harmonics": 77,
+   "loudnessDb": -16.87,
+   "source": "Trombone_Sustain_F2_v5_1.wav",
+   "steady": [
+    0.473,
+    3.827
+   ]
+  },
+  {
+   "midi": 58,
+   "f0": 233.126,
+   "dyn": "soft",
+   "offset": 672768,
+   "length": 119296,
+   "periods": 466,
+   "harmonics": 61,
+   "loudnessDb": -34.43,
+   "source": "Trombone_Sustain_A#2_v2_1.wav",
+   "steady": [
+    0.374,
+    9.938
+   ]
+  },
+  {
+   "midi": 58,
+   "f0": 233.062,
+   "dyn": "mid",
+   "offset": 792064,
+   "length": 119296,
+   "periods": 466,
+   "harmonics": 61,
+   "loudnessDb": -20.08,
+   "source": "Trombone_Sustain_A#2_v4_2.wav",
+   "steady": [
+    0.47,
+    2.931
+   ]
+  },
+  {
+   "midi": 58,
+   "f0": 233.121,
+   "dyn": "loud",
+   "offset": 911360,
+   "length": 119296,
+   "periods": 466,
+   "harmonics": 61,
+   "loudnessDb": -15.95,
+   "source": "Trombone_Sustain_A#2_v5_1.wav",
+   "steady": [
+    0.36,
+    2.829
+   ]
+  },
+  {
+   "midi": 62,
+   "f0": 293.638,
+   "dyn": "soft",
+   "offset": 1030656,
+   "length": 150272,
+   "periods": 587,
+   "harmonics": 45,
+   "loudnessDb": -36.53,
+   "source": "Trombone_Sustain_D3_v2_1.wav",
+   "steady": [
+    0.493,
+    10.361
+   ]
+  },
+  {
+   "midi": 62,
+   "f0": 293.665,
+   "dyn": "mid",
+   "offset": 1180928,
+   "length": 150272,
+   "periods": 587,
+   "harmonics": 45,
+   "loudnessDb": -22.51,
+   "source": "Trombone_Sustain_D3_v4_1.wav",
+   "steady": [
+    0.505,
+    3.72
+   ]
+  },
+  {
+   "midi": 62,
+   "f0": 293.662,
+   "dyn": "loud",
+   "offset": 1331200,
+   "length": 150272,
+   "periods": 587,
+   "harmonics": 45,
+   "loudnessDb": -17.59,
+   "source": "Trombone_Sustain_D3_v5_1.wav",
+   "steady": [
+    0.431,
+    2.877
+   ]
+  },
+  {
+   "midi": 67,
+   "f0": 392.067,
+   "dyn": "soft",
+   "offset": 1481472,
+   "length": 200704,
+   "periods": 784,
+   "harmonics": 38,
+   "loudnessDb": -24.39,
+   "source": "Trombone_Sustain_G3_v2_2.wav",
+   "steady": [
+    0.447,
+    6.224
+   ]
+  },
+  {
+   "midi": 67,
+   "f0": 391.977,
+   "dyn": "loud",
+   "offset": 1682176,
+   "length": 200704,
+   "periods": 784,
+   "harmonics": 38,
+   "loudnessDb": -15.51,
+   "source": "Trombone_Sustain_G3_v5_1.wav",
+   "steady": [
+    0.411,
+    3.53
+   ]
+  }
+ ]
+}
