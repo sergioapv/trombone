@@ -206,3 +206,99 @@ test('zone and dynamic weights sum to one', () => {
   for (let b = 0; b <= 1; b += 0.01) near(L.dynamicWeights(b).reduce((a, v) => a + v), 1);
   assert.deepEqual(L.dynamicWeights(0.6), [0, 1, 0]);
 });
+
+// ---------- Modo microfone ----------
+
+// Mão sintética: pulso na origem, nó do médio a 1; cada ponta a "d" do pulso.
+function fingers(index, middle, ring, little) {
+  const w = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  w[9] = { x: 0, y: 1, z: 0 };
+  [[8, index], [12, middle], [16, ring], [20, little]].forEach(([i, d]) => { w[i] = { x: 0, y: d, z: 0 }; });
+  return w;
+}
+
+test('closure: open, fist, and a pinch with curled fingers', () => {
+  const open = L.closureRatio(fingers(1.9, 2.0, 1.9, 1.7));
+  const fist = L.closureRatio(fingers(0.95, 0.9, 0.85, 0.85));
+  const pinch = L.closureRatio(fingers(1.45, 0.95, 0.9, 0.9));
+  near(open, 1.875); assert.ok(fist < 0.9 + 1e-9);
+  const th = L.pinchThresholds(open, fist);
+  assert.ok(L.pinchState(false, fist, th)); assert.ok(L.pinchState(false, pinch, th));
+  assert.ok(!L.pinchState(false, open, th));
+  assert.ok(L.pinchState(true, th.on + 0.05, th)); assert.ok(!L.pinchState(false, th.on + 0.05, th));
+});
+
+test('back camera is not mirrored', () => {
+  const lm = Array.from({ length: 21 }, () => ({ x: 0.2, y: 0.4, z: 0 }));
+  const w = fingers(1, 1, 1, 1);
+  near(L.handFeatures(lm, w, '', false).palm.x, 0.2); near(L.handFeatures(lm, w, '', false).x, 0.2);
+  near(L.handFeatures(lm, w).palm.x, 0.8);
+});
+
+test('mic hand calibration uses its own texts and thresholds', () => {
+  const c = L.createCalibration({ ...L.MIC_CALIBRATION_OPTIONS }); const clock = { t: 0 };
+  assert.equal(c.steps[0].text, 'Mão direita aberta');
+  drive(c, { ratio: 1.9, x: 0.6, y: 0.5 }, 5, clock);
+  assert.equal(drive(c, { ratio: 1.7, x: 0.6, y: 0.5 }, 5, clock), 'reject');
+  assert.match(c.error, /Fecha mais a mão/);
+  for (const x of [0.6, 0.55, 0.85]) assert.equal(drive(c, { ratio: 0.95, x, y: 0.5 }, 5, clock), 'success');
+  assert.ok(c.done); near(c.values.x1, 0.85, 0.01);
+});
+
+test('features: rumble raises "low", noise fills the valleys between harmonics', () => {
+  const sr = 48000, n = L.MIC_WINDOW;
+  const make = (f) => Float32Array.from({ length: n }, (_, i) => f(i / sr));
+  const tone = (t) => [1, 2, 3, 4, 5, 6, 7, 8].reduce((s, k) => s + Math.sin(2 * Math.PI * 233 * k * t) * 0.05, 0);
+  let seed = 7;
+  const noise = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5;
+  const clean = L.breathFeatures(make(tone), sr);
+  const windy = L.breathFeatures(make((t) => tone(t) + 0.05 * noise()), sr);
+  const rumble = L.breathFeatures(make((t) => tone(t) + 0.2 * Math.sin(2 * Math.PI * 30 * t)), sr);
+  assert.ok(windy.valley - clean.valley > 20, `${clean.valley} ${windy.valley}`);
+  assert.ok(rumble.low - clean.low > 15, `${clean.low} ${rumble.low}`);
+  near(rumble.valley, clean.valley, 3);
+});
+
+test('feature choice, blend and rejection', () => {
+  const noise = { low: -70, valley: -90 };
+  const one = L.chooseFeatures(noise, { low: -60, valley: -55 }, { low: -20, valley: -50 });
+  assert.equal(one.best, 'low'); assert.equal(one.low.weight, 1); assert.equal(one.valley.weight, 0);
+  near(one.low.floor, -56); assert.ok(one.ok);
+  const both = L.chooseFeatures(noise, { low: -60, valley: -80 }, { low: -20, valley: -50 });
+  near(both.low.weight + both.valley.weight, 1); assert.ok(both.low.weight > both.valley.weight && both.valley.weight > 0);
+  const bad = L.chooseFeatures(noise, { low: -30, valley: -55 }, { low: -20, valley: -50 });
+  assert.equal(bad.ok, false);
+  const forced = L.micSettings(bad);
+  assert.ok(forced.low.top - forced.low.floor >= L.MIC_MIN_SEPARATION);
+});
+
+test('breath mapping: monotonic, mid effort near the middle, gate and smoothing', () => {
+  const mic = { low: { floor: -55, top: -10, weight: 1 }, valley: { floor: -80, top: -60, weight: 0 } };
+  const at = (low) => L.micLevel({ low, valley: -90 }, mic);
+  assert.equal(at(-60), 0); assert.equal(at(-10), 1); assert.equal(at(0), 1);
+  for (let db = -55; db < -10; db++) assert.ok(at(db + 1) >= at(db));
+  assert.ok(at(-19) > 0.45 && at(-19) < 0.75, String(at(-19)));
+  assert.equal(L.micGate(false, 0.07), false); assert.equal(L.micGate(false, 0.09), true);
+  assert.equal(L.micGate(true, 0.05), true); assert.equal(L.micGate(true, 0.03), false);
+  near(L.smoothBreath(0, 1, 0.015), 1 - Math.exp(-1), 1e-9);
+  near(L.smoothBreath(1, 0, 0.06), Math.exp(-1), 1e-9);
+});
+
+test('breath calibration: phases, a clap does not count, silence is rejected', () => {
+  const run = (blow) => {
+    const c = L.createMicCalibration(); const phases = [];
+    let t = 0;
+    while (c.phase !== 'done' && c.phase !== 'reject' && t < 40) {
+      t += 1 / 60;
+      const loud = c.phase === 'strong' && blow(t - c.start);
+      const next = L.micCalibrationStep(c, { time: t, low: loud ? -15 : -70, valley: -90 });
+      if (next) phases.push(next);
+    }
+    return { c, phases };
+  };
+  const good = run((e) => (e > 1 && e < 1.1) || e > 3); // estalo e depois sopro
+  assert.deepEqual(good.phases, ['leak', 'strong', 'done']);
+  near(good.c.strong.low, -15, 0.1);
+  const none = run(() => false);
+  assert.deepEqual(none.phases, ['leak', 'strong', 'reject']);
+});

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Trombone no ar</title>
-<meta name="claude:search" content="Um trombone virtual que tocas com as duas mãos em frente à câmara. A mão direita junta os dedos e puxa a vara para escolher a nota, e a esquerda sobe e desce para controlar o sopro. O som vem de gravações de um trombone verdadeiro e também dá para tocar com o dedo ou com o rato.">
+<meta name="claude:search" content="Um trombone virtual que tocas no ar, com som de um trombone verdadeiro. Podes soprar no microfone enquanto a mão direita puxa a vara em frente à câmara, usar a mão esquerda para dar o sopro, ou tocar só com o dedo.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -27,13 +27,25 @@ button.primary { background:var(--brass); font-weight:800; }
 :focus-visible { outline:4px solid var(--cream); outline-offset:3px; box-shadow:0 0 0 3px var(--ink); }
 #stage:focus-visible { outline-offset:-8px; box-shadow:none; }
 
-#start { height:100vh; height:100dvh; overflow:auto; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:18px; padding:24px 16px; text-align:center; }
+#start { height:100vh; height:100dvh; overflow:auto; display:grid; grid-template-columns:minmax(0, 560px); justify-content:center; align-content:safe center; justify-items:center; gap:14px; padding:18px 16px; text-align:center; }
 h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); text-shadow:0 6px 0 var(--ink); -webkit-text-stroke:2px var(--ink); }
 @media (min-width:700px), (orientation:landscape) { h1 br { display:none; } }
-#hero { width:min(560px, 100%); height:clamp(120px, 26vh, 240px); flex:none; }
-#start p { font-size:1.2rem; max-width:30ch; font-weight:600; }
+#hero { width:100%; height:clamp(80px, 20vh, 220px); }
+#start p { font-size:1.15rem; max-width:30ch; font-weight:600; }
+.choices { display:flex; flex-direction:column; gap:12px; width:min(440px, 100%); }
+#start button { display:flex; flex-direction:column; align-items:center; border-radius:22px; padding:8px 16px; line-height:1.25; }
+#start button strong { font-size:1.2rem; font-weight:800; }
+#start button span { font-size:.95rem; font-weight:400; }
+@media (orientation:landscape) and (max-height:520px) {
+  #start { grid-template-columns:minmax(0, 1fr) minmax(0, 380px); grid-template-rows:auto auto auto; column-gap:20px; row-gap:8px; align-content:center; justify-content:stretch; padding:10px 18px; }
+  #start h1 { grid-column:1; grid-row:1; font-size:clamp(2rem, 5.4vw, 2.8rem); }
+  #start #hero { grid-column:1; grid-row:2; height:clamp(90px, 30vh, 160px); }
+  #start p { grid-column:1; grid-row:3; font-size:1.05rem; }
+  #start h1 br { display:inline; }
+  #start .choices { grid-column:2; grid-row:1 / 4; align-self:center; }
+}
+
 .row { display:flex; flex-wrap:wrap; gap:14px; justify-content:center; }
-#start button { font-size:1.15rem; padding:10px 26px; }
 
 #play { height:100vh; height:100dvh; display:flex; flex-direction:column; }
 #stage { position:relative; flex:1; min-height:0; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
@@ -65,6 +77,7 @@ h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); 
 #controls button, #controls select, .toggle { font-size:.95rem; padding:4px 14px; }
 .toggle { display:inline-flex; align-items:center; gap:8px; }
 .toggle input { width:20px; height:20px; accent-color:var(--red); }
+#rotate { position:absolute; left:50%; transform:translateX(-50%); bottom:44px; z-index:1; background:var(--ink); border-radius:999px; padding:6px 14px; font-weight:600; white-space:nowrap; pointer-events:none; }
 .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 
 @media (max-width:420px) {
@@ -72,14 +85,17 @@ h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); 
   #controls button, #controls select, .toggle { font-size:.85rem; padding:4px 10px; border-width:2px; }
 }
 @media (max-height:520px) {
-  #start { gap:10px; }
-  h1 { font-size:2.4rem; max-width:none; }
-  #hero { height:100px; }
   #note { top:14px; font-size:3rem; }
   #calib.low { top:auto; bottom:30px; }
   #calib:not(.low) { top:10px; }
   #calib { padding:8px 12px; width:min(560px, calc(100% - 200px)); min-width:300px; }
   #calib h2 { font-size:1.15rem; }
+  #controls { flex-wrap:wrap; gap:8px; padding-top:6px; padding-bottom:calc(8px + env(safe-area-inset-bottom)); }
+  #controls button, #controls select, .toggle { font-size:.85rem; padding:4px 11px; }
+  #panel p { margin-bottom:8px; }
+  /* No modo microfone o aviso de "ligados" desce, para o cartão não o tapar. */
+  #play.mic #live { top:auto; bottom:12px; }
+  #play.mic #calib { top:8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #live i { animation:none; }
@@ -92,10 +108,11 @@ h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); 
 <main id="start">
   <h1>Trombone <br>no ar</h1>
   <canvas id="hero" aria-hidden="true"></canvas>
-  <p>Com a mão direita agarra a vara. Com a esquerda, sobe para soprar.</p>
-  <div class="row">
-    <button class="primary" id="btnCamera">Ligar a câmara</button>
-    <button id="btnTouch">Tocar com o dedo</button>
+  <p>Um trombone que tocas no ar, com som verdadeiro.</p>
+  <div class="choices">
+    <button class="primary" id="btnMic"><strong>Soprar no microfone</strong><span>Sopra para tocar, a mão direita puxa a vara.</span></button>
+    <button id="btnCamera"><strong>Duas mãos</strong><span>A esquerda dá o sopro, a direita puxa a vara.</span></button>
+    <button id="btnTouch"><strong>Tocar com o dedo</strong><span>Carrega e arrasta, sem câmara.</span></button>
   </div>
 </main>
 
@@ -103,7 +120,8 @@ h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); 
   <div id="stage" tabindex="0" role="application" aria-label="Trombone. Arrasta para tocar. Teclado: setas para a vara e o sopro, espaço para soar.">
     <div id="frame" hidden><video id="video" playsinline muted></video></div>
     <canvas id="canvas"></canvas>
-    <div id="live" hidden><i></i>Câmara ligada</div>
+    <div id="live" hidden><i></i><span id="liveText">Câmara ligada</span></div>
+    <div id="rotate" hidden>Vira o telemóvel de lado</div>
     <div id="note" aria-hidden="true"></div>
     <div id="hint"></div>
     <div id="calib" class="card" hidden aria-live="polite">
@@ -122,10 +140,14 @@ h1 { font-size:clamp(2.6rem, 11vw, 6rem); line-height:1.02; color:var(--brass); 
     <label><span class="sr">Extensão</span><select id="range"></select></label>
     <label class="toggle"><input type="checkbox" id="tune" checked>Ajuda de afinação</label>
     <button id="btnRecal" hidden>Recalibrar</button>
+    <button id="btnSwap" hidden>Trocar câmara</button>
     <button id="btnCam">Ligar a câmara</button>
+    <button id="btnMode">Modo</button>
   </div>
 </main>
 
-<script type="module" src="./app.js"></script>
+<!-- Muda o v= em cada versão, para o browser nunca misturar ficheiros antigos com novos. -->
+<script type="importmap">{"imports":{"./logic.js":"./logic.js?v=3","./audio.js":"./audio.js?v=3","./breath.js":"./breath.js?v=3"}}</script>
+<script type="module" src="./app.js?v=3"></script>
 </body>
 </html>
