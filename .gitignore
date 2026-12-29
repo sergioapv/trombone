@@ -1,0 +1,5 @@
+test/*.jpg
+test/*.y4m
+test/*.mjpeg
+test/__pycache__/
+node_modules/
